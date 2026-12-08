@@ -80,13 +80,15 @@ describe('API rate limiting', () => {
   };
   afterEach(() => jest.restoreAllMocks());
 
-  test('the audit UI flow (8 clicked stops, then a 7-leg shortest path) is not rate limited', async () => {
+  test('the UI flow (a stop clicked every second, the route recomputed after each) is not rate limited', async () => {
     const app = freshApp();
-    const stops = NY_STOPS.slice(0, 8);
+    freezeClock();
+    const stops = NY_STOPS.slice(0, 10);
     const statuses = [];
-    for (const stop of stops) statuses.push((await request(app).post('/api/snap').send(stop)).status);
-    for (let i = 0; i < 7; i++) {
-      statuses.push((await request(app).post('/api/shortest-path').send({ start: stops[i], end: stops[i + 1] })).status);
+    for (let i = 0; i < stops.length; i++) {
+      now += 1000;
+      statuses.push((await request(app).post('/api/snap').send(stops[i])).status);
+      if (i > 0) statuses.push((await request(app).post('/api/route').send({ stops: stops.slice(0, i + 1) })).status);
     }
     expect(statuses.filter((s) => s === 429)).toHaveLength(0);
   });
@@ -94,32 +96,32 @@ describe('API rate limiting', () => {
   test('a 25-stop TSP is allowed, but costs enough that an immediate second one is limited', async () => {
     const app = freshApp();
     freezeClock();
-    expect((await request(app).post('/api/tsp').send({ stops: NY_STOPS })).status).toBe(200);
-    expect((await request(app).post('/api/tsp').send({ stops: NY_STOPS })).status).toBe(429);
+    expect((await request(app).post('/api/optimize').send({ stops: NY_STOPS })).status).toBe(200);
+    expect((await request(app).post('/api/optimize').send({ stops: NY_STOPS })).status).toBe(429);
   });
 
   test('the allowance refills with time: 2.2 s later the 26 tokens are back', async () => {
     const app = freshApp();
     freezeClock();
-    expect((await request(app).post('/api/tsp').send({ stops: NY_STOPS })).status).toBe(200); // 4 tokens left
+    expect((await request(app).post('/api/optimize').send({ stops: NY_STOPS })).status).toBe(200); // 4 tokens left
     now += 2100; // +21 tokens = 25, one short of the 26 needed
-    expect((await request(app).post('/api/tsp').send({ stops: NY_STOPS })).status).toBe(429);
+    expect((await request(app).post('/api/optimize').send({ stops: NY_STOPS })).status).toBe(429);
     now += 100; // +1 token = 26
-    expect((await request(app).post('/api/tsp').send({ stops: NY_STOPS })).status).toBe(200);
+    expect((await request(app).post('/api/optimize').send({ stops: NY_STOPS })).status).toBe(200);
   });
 
   test('X-Forwarded-For is ignored by default, so faking it does not get a fresh allowance', async () => {
     const app = freshApp();
     freezeClock();
-    await request(app).post('/api/tsp').send({ stops: NY_STOPS }); // uses 26 of 30 tokens
-    const res = await request(app).post('/api/tsp').set('X-Forwarded-For', '203.0.113.9').send({ stops: NY_STOPS });
+    await request(app).post('/api/optimize').send({ stops: NY_STOPS }); // uses 26 of 30 tokens
+    const res = await request(app).post('/api/optimize').set('X-Forwarded-For', '203.0.113.9').send({ stops: NY_STOPS });
     expect(res.status).toBe(429);
   });
 
   test('with TRUST_PROXY_HOPS=1, clients behind the proxy are limited separately', async () => {
     const app = freshApp({ TRUST_PROXY_HOPS: '1' });
     freezeClock();
-    const asClient = (ip) => request(app).post('/api/tsp').set('X-Forwarded-For', ip).send({ stops: NY_STOPS });
+    const asClient = (ip) => request(app).post('/api/optimize').set('X-Forwarded-For', ip).send({ stops: NY_STOPS });
     expect((await asClient('203.0.113.1')).status).toBe(200);
     expect((await asClient('203.0.113.1')).status).toBe(429);
     expect((await asClient('203.0.113.2')).status).toBe(200);

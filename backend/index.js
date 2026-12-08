@@ -1,8 +1,9 @@
+require('dotenv').config({ quiet: true });
 const express = require('express');
+const compression = require('compression');
 const cors = require('cors');
 const rateLimiter = require('./middleware/rateLimiter');
 const apiRoutes = require('./routes/api');
-const sequelize = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 5001; // 5000 is taken by AirPlay Receiver on recent macOS
@@ -47,6 +48,7 @@ app.use(cors({
     callback(Object.assign(new Error('Origin not allowed'), { status: 403, expose: true }));
   },
 }));
+app.use(compression()); // route traces and the road network are large, repetitive JSON
 app.use(express.json({ limit: '100kb' })); // larger bodies get a JSON 413
 // Express 5 leaves req.body undefined when a request has no JSON body; handlers expect an object.
 app.use((req, res, next) => { req.body ??= {}; next(); });
@@ -75,21 +77,18 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: err.expose ? err.message : 'Internal server error' });
 });
 
-if (process.env.NODE_ENV !== 'test') {
-  sequelize.sync().then(() => {
-    console.log('Database synced');
-    // Express 5 passes listen errors (e.g. EADDRINUSE) to this callback instead of throwing.
-    app.listen(PORT, (err) => {
-      if (err) {
-        console.error(`Could not start the server on port ${PORT}: ${err.code || err.message}. Set PORT to a free port.`);
-        process.exit(1);
-      }
-      console.log(`Server running on port ${PORT}`);
-    });
-  }).catch(err => {
-    console.error('Database sync failed:', err);
-    process.exit(1);
+if (require.main === module) {
+  // Express 5 passes listen errors (e.g. EADDRINUSE) to this callback instead of throwing.
+  const server = app.listen(PORT, (err) => {
+    if (err) {
+      console.error(`Could not start the server on port ${PORT}: ${err.code || err.message}. Set PORT to a free port.`);
+      process.exit(1);
+    }
+    console.log(`Server running on port ${PORT}`);
   });
+  // Slow or stalled clients cannot hold connections open: whole request within 15 s.
+  server.headersTimeout = 10000;
+  server.requestTimeout = 15000;
 }
 
 module.exports = app;

@@ -78,9 +78,9 @@ describe('CORS_ORIGINS unset: built-in list of our own frontends', () => {
 test('rejected origins are refused before rate limiting, so they use no tokens', async () => {
   const app = freshApp({ CORS_ORIGINS: undefined });
   for (let i = 0; i < 3; i++) { // 3 x 26 tokens would empty the 30-token bucket twice over
-    expect((await request(app).post('/api/tsp').set('Origin', 'https://evil.example').send({ stops: STOPS_25, cityId: 'new_york' })).status).toBe(403);
+    expect((await request(app).post('/api/optimize').set('Origin', 'https://evil.example').send({ stops: STOPS_25, cityId: 'new_york' })).status).toBe(403);
   }
-  expect((await request(app).post('/api/tsp').set('Origin', PROD).send({ stops: STOPS_25, cityId: 'new_york' })).status).toBe(200);
+  expect((await request(app).post('/api/optimize').set('Origin', PROD).send({ stops: STOPS_25, cityId: 'new_york' })).status).toBe(200);
 });
 
 describe('CORS_ORIGINS set', () => {

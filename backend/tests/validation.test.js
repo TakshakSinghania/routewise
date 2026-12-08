@@ -37,7 +37,7 @@ describe('stopsError', () => {
     expect(stopsError(Array(26).fill(p), 2, 25)).toMatch(/Between 2 and 25/);
   });
 
-  test('names the first invalid stop', () => {
-    expect(stopsError([p, { lat: 'x' }, p], 2, 25)).toMatch(/Stop 1/);
+  test('names the first invalid stop, counting from 1 as the UI does', () => {
+    expect(stopsError([p, { lat: 'x' }, p], 2, 25)).toMatch(/Stop 2 /);
   });
 });

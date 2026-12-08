@@ -31,23 +31,23 @@ describe('routing requests do not log user locations', () => {
   test('POST /api/snap', async () => {
     const res = await request(app).post('/api/snap').send({ ...A, cityId: 'new_york' });
     expect(res.status).toBe(200);
-    expectNotLogged([...asText(A, res.body), res.body.id]);
+    expectNotLogged(asText(A, res.body));
   });
 
-  test.each(['Dijkstra', 'A*'])('POST /api/shortest-path (%s)', async (algorithm) => {
-    const res = await request(app).post('/api/shortest-path').send({ start: A, end: B, algorithm, cityId: 'new_york' });
+  test('POST /api/route', async () => {
+    const res = await request(app).post('/api/route').send({ stops: [A, B], cityId: 'new_york' });
     expect(res.status).toBe(200);
-    expectNotLogged(asText(A, B, res.body.path[0], res.body.path[res.body.path.length - 1]));
+    expectNotLogged(asText(A, B, res.body.stops[0], res.body.stops[1]));
   });
 
-  test('POST /api/tsp', async () => {
-    const res = await request(app).post('/api/tsp').send({ stops: [A, B, C, D], cityId: 'new_york' });
+  test('POST /api/optimize', async () => {
+    const res = await request(app).post('/api/optimize').send({ stops: [A, B, C, D], cityId: 'new_york' });
     expect(res.status).toBe(200);
-    expectNotLogged(asText(A, B, C, D, res.body.route[0]));
+    expectNotLogged(asText(A, B, C, D, res.body.stops[0]));
   });
 
   test('a rejected request does not log its body either', async () => {
-    const res = await request(app).post('/api/shortest-path').send({ start: A, end: B, algorithm: 'BFS', cityId: 'new_york' });
+    const res = await request(app).post('/api/route').send({ stops: [A, B], roundTrip: 'yes', cityId: 'new_york' });
     expect(res.status).toBe(400);
     expectNotLogged(asText(A, B));
   });

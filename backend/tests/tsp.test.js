@@ -1,177 +1,170 @@
-const request = require('supertest');
-const app = require('../index');
-const Graph = require('../dsa/graph');
-const { aStar, dijkstra, dijkstraToMany } = require('../dsa/shortestPath');
-const { planTour, nearestNeighbor, twoOpt, calculateTotalDistance } = require('../dsa/tsp');
+const { aStar } = require('../dsa/shortestPath');
+const { haversine } = require('../dsa/geo');
+const { routeCost, nearestNeighbor, twoOpt, exactOrder, planStops } = require('../dsa/tsp');
 const { cityGraphs } = require('../services/cityGraphs');
 
-// Same Haversine formula the map importer used for edge weights.
-function haversine(a, b) {
-  const R = 6371e3;
-  const φ1 = a.lat * Math.PI / 180;
-  const φ2 = b.lat * Math.PI / 180;
-  const Δφ = (b.lat - a.lat) * Math.PI / 180;
-  const Δλ = (b.lng - a.lng) * Math.PI / 180;
-  const x = Math.sin(Δφ / 2) ** 2 + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
-}
-const polylineLength = (pts) => pts.slice(1).reduce((sum, p, i) => sum + haversine(pts[i], p), 0);
-
-// Deterministic random numbers so a failing tour can be reproduced.
 function rng(seed) {
   let s = seed;
   return () => (s = (s * 16807) % 2147483647) / 2147483647;
 }
 
-// Cheapest directed edge from -> to, or undefined if the road does not exist.
-function edgeWeight(graph, from, to) {
-  const weights = graph.getNeighbors(from).filter(e => e.node === to).map(e => e.weight);
-  return weights.length > 0 ? Math.min(...weights) : undefined;
+// Asymmetric distances (one-way roads make d[i][j] != d[j][i]).
+function randomMatrix(n, rand) {
+  return Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : 1 + Math.floor(rand() * 100))));
 }
 
-function expectValidTour(graph, stopIds, tour) {
-  const n = stopIds.length;
-  expect(tour.error).toBeUndefined();
-
-  // 1. Every requested stop is visited exactly once, starting at the depot (stop 0).
-  expect([...tour.order].sort((a, b) => a - b)).toEqual([...Array(n).keys()]);
-  expect(tour.order[0]).toBe(0);
-
-  // 2. n legs chain through that order and the last one returns to the depot.
-  expect(tour.legs).toHaveLength(n);
-  tour.legs.forEach((leg, k) => {
-    expect(leg.from).toBe(tour.order[k]);
-    expect(leg.to).toBe(tour.order[(k + 1) % n]);
-
-    // 3. Each leg is a real directed road path between its two stops, and it is the shortest one.
-    expect(leg.path[0]).toBe(stopIds[leg.from]);
-    expect(leg.path[leg.path.length - 1]).toBe(stopIds[leg.to]);
-    let walked = 0;
-    for (let i = 0; i + 1 < leg.path.length; i++) {
-      const w = edgeWeight(graph, leg.path[i], leg.path[i + 1]);
-      expect(w).toBeDefined();
-      walked += w;
+// Independent reference: every order of the free stops, no pruning.
+function bruteForce(d, closed) {
+  const n = d.length;
+  const free = [...Array(n).keys()].slice(1, closed ? n : n - 1);
+  let best = Infinity;
+  const permute = (rest, prefix) => {
+    if (rest.length === 0) {
+      const order = closed ? [0, ...prefix] : [0, ...prefix, n - 1];
+      best = Math.min(best, routeCost(order, d, closed));
+      return;
     }
-    expect(leg.distance).toBeGreaterThanOrEqual(0);
-    expect(leg.distance).toBeCloseTo(walked, 6);
-    expect(leg.distance).toBeCloseTo(aStar(graph, stopIds[leg.from], stopIds[leg.to]).distance, 6);
-  });
-
-  // 4. The reported distance is the sum of the actual road legs.
-  expect(tour.distance).toBeCloseTo(tour.legs.reduce((sum, leg) => sum + leg.distance, 0), 6);
-
-  // 5. The full road path starts and ends at the depot.
-  expect(tour.path[0]).toBe(stopIds[0]);
-  expect(tour.path[tour.path.length - 1]).toBe(stopIds[0]);
+    rest.forEach((stop, i) => permute([...rest.slice(0, i), ...rest.slice(i + 1)], [...prefix, stop]));
+  };
+  permute(free, []);
+  return best;
 }
 
-describe('planTour on the real city graphs', () => {
-  Object.keys(cityGraphs).sort().forEach((cityId, cityIndex) => {
-    test(`${cityId}: tours of 2-7 random stops visit each stop once over real road legs`, () => {
-      const { graph, routableNodes } = cityGraphs[cityId];
-      const random = rng(1000 + cityIndex);
-      for (let n = 2; n <= 7; n++) {
-        const stopIds = Array.from({ length: n }, () => routableNodes[Math.floor(random() * routableNodes.length)].id);
-        expectValidTour(graph, stopIds, planTour(graph, stopIds));
-      }
-    });
+const isPermutation = (order, n) => [...order].sort((a, b) => a - b).every((v, i) => v === i) && order.length === n;
+
+describe('routeCost', () => {
+  const d = [[0, 1, 9], [2, 0, 3], [4, 5, 0]];
+  test('open route sums the legs', () => expect(routeCost([0, 1, 2], d, false)).toBe(4));
+  test('closed route adds the leg back to the start', () => expect(routeCost([0, 1, 2], d, true)).toBe(8));
+  test('direction matters on one-way distances', () => expect(routeCost([0, 2, 1], d, true)).toBe(16));
+});
+
+describe('nearestNeighbor', () => {
+  test('always drives to the closest unvisited stop', () => {
+    const d = [[0, 5, 1, 9], [5, 0, 2, 1], [1, 2, 0, 7], [9, 1, 7, 0]];
+    expect(nearestNeighbor(d, true)).toEqual([0, 2, 1, 3]);
   });
 
-  test('two requested stops on the same road node are both visited', () => {
-    const { graph, routableNodes } = cityGraphs.new_york;
-    const [a, b, c] = [routableNodes[10].id, routableNodes[500].id, routableNodes[2000].id];
-    const stopIds = [a, b, b, c];
-    expectValidTour(graph, stopIds, planTour(graph, stopIds));
+  test('open routes keep the destination last even when it is the closest stop', () => {
+    const d = [[0, 9, 9, 1], [9, 0, 1, 1], [9, 1, 0, 1], [1, 1, 1, 0]];
+    const order = nearestNeighbor(d, false);
+    expect(order[0]).toBe(0);
+    expect(order.at(-1)).toBe(3);
+    expect(isPermutation(order, 4)).toBe(true);
   });
 });
 
-describe('dijkstraToMany on the real city graphs', () => {
-  test('gives the same distances as one dijkstra() per pair, along valid road paths', () => {
-    const random = rng(2024);
-    for (const cityId of Object.keys(cityGraphs).sort()) {
-      const { graph, routableNodes } = cityGraphs[cityId];
-      const ids = Array.from({ length: 6 }, () => routableNodes[Math.floor(random() * routableNodes.length)].id);
-      for (const start of ids) {
-        dijkstraToMany(graph, start, ids).forEach((result, i) => {
-          // Distances must agree; paths may legitimately differ when two routes cost the same.
-          expect(result.distance).toBeCloseTo(dijkstra(graph, start, ids[i]).distance, 6);
-          expect(result.path[0]).toBe(start);
-          expect(result.path[result.path.length - 1]).toBe(ids[i]);
-          let walked = 0;
-          for (let k = 0; k + 1 < result.path.length; k++) {
-            const w = edgeWeight(graph, result.path[k], result.path[k + 1]);
-            expect(w).toBeDefined();
-            walked += w;
-          }
-          expect(result.distance).toBeCloseTo(walked, 6);
-        });
+describe('twoOpt', () => {
+  test('a 3-stop round trip on one-way roads is turned around when the other direction is shorter', () => {
+    // 0 -> 1 -> 2 -> 0 costs 30; 0 -> 2 -> 1 -> 0 costs 3.
+    const d = [[0, 10, 1], [1, 0, 10], [10, 1, 0]];
+    const { order, distance } = twoOpt([0, 1, 2], d, true);
+    expect(order).toEqual([0, 2, 1]);
+    expect(distance).toBe(3);
+  });
+
+  test.each([true, false])('closed=%p: never worse than its input, endpoints fixed, a local optimum', (closed) => {
+    const rand = rng(7);
+    for (let trial = 0; trial < 60; trial++) {
+      const n = 4 + Math.floor(rand() * 9);
+      const d = randomMatrix(n, rand);
+      const start = nearestNeighbor(d, closed);
+      const result = twoOpt(start, d, closed);
+      expect(isPermutation(result.order, n)).toBe(true);
+      expect(result.order[0]).toBe(0);
+      if (!closed) expect(result.order.at(-1)).toBe(n - 1);
+      expect(result.distance).toBeCloseTo(routeCost(result.order, d, closed), 9);
+      expect(result.distance).toBeLessThanOrEqual(routeCost(start, d, closed));
+      expect(result.steps[0].order).toEqual(start);
+      expect(result.steps.at(-1).distance).toBe(result.distance);
+      for (let k = 1; k < result.steps.length; k++) expect(result.steps[k].distance).toBeLessThan(result.steps[k - 1].distance);
+
+      // No single section reversal improves the result any more.
+      const hi = closed ? n - 1 : n - 2;
+      for (let i = 1; i < hi; i++) {
+        for (let k = i + 1; k <= hi; k++) {
+          const o = result.order;
+          const candidate = [...o.slice(0, i), ...o.slice(i, k + 1).reverse(), ...o.slice(k + 1)];
+          expect(routeCost(candidate, d, closed)).toBeGreaterThanOrEqual(result.distance - 1e-9);
+        }
       }
+    }
+  });
+});
+
+describe('exactOrder', () => {
+  test.each([true, false])('closed=%p: matches an unpruned brute force and is never beaten by 2-opt', (closed) => {
+    const rand = rng(99);
+    for (let trial = 0; trial < 40; trial++) {
+      const n = 3 + Math.floor(rand() * 6);
+      const d = randomMatrix(n, rand);
+      const exact = exactOrder(d, closed);
+      expect(exact.distance).toBe(bruteForce(d, closed));
+      expect(routeCost(exact.order, d, closed)).toBe(exact.distance);
+      expect(exact.order[0]).toBe(0);
+      if (!closed) expect(exact.order.at(-1)).toBe(n - 1);
+      expect(twoOpt(nearestNeighbor(d, closed), d, closed).distance).toBeGreaterThanOrEqual(exact.distance);
     }
   });
 });
 
-describe('2-opt on real one-way road distances', () => {
-  test('never returns a longer tour than Nearest Neighbor gave it, and every step improves', () => {
-    const random = rng(4242);
-    const worse = [];
-    for (const cityId of Object.keys(cityGraphs).sort()) {
-      const { graph, routableNodes } = cityGraphs[cityId];
-      for (let t = 0; t < 6; t++) {
-        const ids = Array.from({ length: 7 }, () => routableNodes[Math.floor(random() * routableNodes.length)].id);
-        const M = ids.map((a, i) => ids.map((b, j) => (i === j ? 0 : dijkstra(graph, a, b).distance)));
-        const dist = (a, b) => M[a][b];
-        const nn = nearestNeighbor(ids.map((_, i) => i), dist);
-        const { bestRoute, optimizationSteps } = twoOpt(nn, dist);
-        const [before, after] = [calculateTotalDistance(nn, dist), calculateTotalDistance(bestRoute, dist)];
-        const stepsImprove = optimizationSteps.every((s, i) => i === 0 || s.distance < optimizationSteps[i - 1].distance);
-        if (after > before + 1e-6 || !stepsImprove) worse.push(`${cityId} tour ${t}: ${before.toFixed(1)} m -> ${after.toFixed(1)} m`);
+// Every edge weight is at least the straight-line length of the edge: this is what makes the
+// Haversine A* heuristic admissible on the bundled data.
+describe.each(Object.keys(cityGraphs).sort())('%s road data', (cityId) => {
+  const { graph, routableNodes } = cityGraphs[cityId];
+
+  test('edge weights are never shorter than the straight line between their ends', () => {
+    for (const [from, edges] of graph.adjacencyList) {
+      const a = graph.getNode(from);
+      for (const { node, weight } of edges) {
+        const b = graph.getNode(node);
+        expect(weight).toBeGreaterThanOrEqual(haversine(a.y, a.x, b.y, b.x) - 1e-6);
       }
     }
-    expect(worse).toEqual([]);
+  });
+
+  test('stop plans: valid permutations over real road legs, honest totals', () => {
+    const rand = rng(cityId.length * 31 + 5);
+    for (const [n, closed] of [[3, true], [6, true], [5, false], [9, false], [12, true]]) {
+      const ids = Array.from({ length: n }, () => routableNodes[Math.floor(rand() * routableNodes.length)].id);
+      const plan = planStops(graph, ids, { closed });
+      expect(plan.error).toBeUndefined();
+      const { optimized, nearestNeighbor: nn, original, exact } = plan;
+
+      expect(isPermutation(optimized.order, n)).toBe(true);
+      expect(optimized.order[0]).toBe(0);
+      if (!closed) expect(optimized.order.at(-1)).toBe(n - 1);
+      expect(optimized.distance).toBeLessThanOrEqual(nn.distance + 1e-9);
+      if (exact) expect(optimized.distance).toBeGreaterThanOrEqual(exact.distance - 1e-9);
+
+      // Distances are re-measured independently with A*.
+      const leg = (i, j) => aStar(graph, ids[i], ids[j]).distance;
+      const measure = (order) => order.slice(0, closed ? n : n - 1).reduce((sum, from, k) => sum + leg(from, order[(k + 1) % n]), 0);
+      expect(original.distance).toBeCloseTo(measure(original.order), 6);
+      expect(optimized.distance).toBeCloseTo(measure(optimized.order), 6);
+      expect(plan.legs.reduce((sum, l) => sum + l.distance, 0)).toBeCloseTo(optimized.distance, 6);
+
+      // One continuous road path from the start to the end of the route.
+      expect(plan.path[0]).toBe(ids[0]);
+      expect(plan.path.at(-1)).toBe(closed ? ids[0] : ids[n - 1]);
+      let walked = 0;
+      for (let i = 0; i + 1 < plan.path.length; i++) {
+        const w = graph.getNeighbors(plan.path[i]).filter(e => e.node === plan.path[i + 1]).map(e => e.weight);
+        expect(w.length).toBeGreaterThan(0);
+        walked += Math.min(...w);
+      }
+      expect(walked).toBeCloseTo(optimized.distance, 6);
+    }
   });
 });
 
-describe('planTour guard', () => {
-  test('returns an error, not a route, when a stop cannot be reached by road', () => {
+describe('planStops guard', () => {
+  test('reports a stop that cannot be reached instead of returning an invalid route', () => {
+    const Graph = require('../dsa/graph');
     const g = new Graph();
-    ['A', 'B', 'C', 'D'].forEach((id, i) => g.addNode(id, i, 0));
-    g.addEdge('A', 'B', 1, false);
-    g.addEdge('B', 'C', 1, false);
-    g.addEdge('C', 'D', 1, true); // D is a one-way dead end: reachable, but no way back
-
-    const tour = planTour(g, ['A', 'D', 'B']);
-    expect(tour.error).toMatch(/cannot be reached/);
-    expect(tour.path).toBeUndefined();
-  });
-});
-
-// Stops found during the audit whose tour used a leg that does not exist on the road network.
-const REGRESSION_TOURS = [
-  // used to report 2,283.6 m while drawing a 2,959.4 m line
-  ['new_york', [{ lat: 40.7146, lng: -74.0085 }, { lat: 40.7105, lng: -74.0016 }, { lat: 40.7092, lng: -74.0069 }, { lat: 40.7164, lng: -73.9998 }]],
-  // used to report 2,015.7 m while drawing a 3,588.8 m line
-  ['london', [{ lat: 51.5112, lng: -0.1196 }, { lat: 51.4986, lng: -0.1182 }, { lat: 51.5123, lng: -0.1229 }, { lat: 51.5114, lng: -0.1277 }]],
-];
-
-describe('POST /api/tsp regression', () => {
-  test.each(REGRESSION_TOURS)('%s: the tour returned is a real closed road route', async (cityId, stops) => {
-    const res = await request(app).post('/api/tsp').send({ stops, cityId });
-    expect(res.status).toBe(200);
-
-    // Every requested stop exactly once, depot first.
-    expect(res.body.order).toEqual(expect.any(Array));
-    expect([...res.body.order].sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
-    expect(res.body.order[0]).toBe(0);
-
-    // Starts and ends at the depot's road position.
-    const depot = (await request(app).post('/api/snap').send({ ...stops[0], cityId })).body;
-    const route = res.body.route;
-    expect(route[0]).toEqual({ lat: depot.lat, lng: depot.lng });
-    expect(route[route.length - 1]).toEqual({ lat: depot.lat, lng: depot.lng });
-
-    // Road edges are straight segments weighted by their Haversine length, so the drawn line must be
-    // exactly as long as the reported distance. A skipped or faked leg makes them differ.
-    expect(res.body.distance).toBeGreaterThan(0);
-    expect(polylineLength(route)).toBeCloseTo(res.body.distance, 1);
+    ['A', 'B', 'C'].forEach((id, i) => g.addNode(id, i * 0.001, 0));
+    g.addEdge('A', 'B', 200);
+    g.addEdge('B', 'C', 200, true); // C is a dead end
+    expect(planStops(g, ['A', 'B', 'C'], { closed: true }).error).toMatch(/cannot be reached/);
   });
 });

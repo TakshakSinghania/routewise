@@ -1,8 +1,7 @@
 const request = require('supertest');
 const rateLimiter = require('../middleware/rateLimiter');
 
-// A fresh copy of the app with its own rate limiters (and an unsynced in-memory test database),
-// loaded with the given environment variables.
+// A fresh copy of the app with its own rate limiters, loaded with the given environment variables.
 function freshApp(env = {}) {
   const saved = { ...process.env };
   Object.assign(process.env, env);
@@ -14,8 +13,6 @@ function freshApp(env = {}) {
     process.env = saved;
   }
 }
-
-const KEY = `test-admin-key-${'k'.repeat(32)}`; // a test value, not a real key
 
 const UNCONDITIONAL = {
   'x-content-type-options': 'nosniff',
@@ -37,13 +34,12 @@ afterEach(() => jest.restoreAllMocks());
 
 describe('security headers on every kind of response', () => {
   let app;
-  beforeAll(() => { app = freshApp({ ADMIN_API_KEY: KEY }); });
+  beforeAll(() => { app = freshApp(); });
 
   test.each([
     ['200 GET /health', (a) => request(a).get('/health'), 200],
-    ['401 missing bearer key', (a) => request(a).get('/api/routes'), 401],
     ['200 POST /api/snap', (a) => request(a).post('/api/snap').send({ ...NY, cityId: 'new_york' }), 200],
-    ['400 validation error', (a) => request(a).post('/api/benchmark').send({ stops: [1, 2] }), 400],
+    ['400 validation error', (a) => request(a).post('/api/route').send({ stops: [1, 2] }), 400],
     ['400 malformed JSON', (a) => request(a).post('/api/snap').set('Content-Type', 'application/json').send('{"lat":'), 400],
     ['413 oversized body', (a) => request(a).post('/api/snap').set('Content-Type', 'application/json').send(JSON.stringify({ pad: 'x'.repeat(120 * 1024) })), 413],
     ['404 unknown route', (a) => request(a).get('/api/does-not-exist'), 404],
@@ -56,10 +52,17 @@ describe('security headers on every kind of response', () => {
     expect(res.headers['strict-transport-security']).toBeUndefined(); // plain HTTP
   });
 
-  test('500 internal error (saved routes table missing in the unsynced test database)', async () => {
+  test('500 internal error: generic JSON body, no details', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {}); // the 5xx handler logs the error
-    const res = await request(app).get('/api/routes').set('Authorization', `Bearer ${KEY}`);
+    let broken;
+    jest.isolateModules(() => {
+      jest.doMock('../dsa/tsp', () => ({ planStops: () => { throw new Error('secret detail'); } }));
+      broken = require('../index');
+    });
+    jest.dontMock('../dsa/tsp');
+    const res = await request(broken).post('/api/optimize').send({ stops: STOPS_25.slice(0, 4), cityId: 'new_york' });
     expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Internal server error' });
     expectSecurityHeaders(res);
   });
 });
@@ -69,14 +72,14 @@ describe('429 responses', () => {
     const app = freshApp();
     const now = Date.now();
     jest.spyOn(Date, 'now').mockReturnValue(now); // frozen clock: no refill between the requests
-    expect((await request(app).post('/api/tsp').send({ stops: STOPS_25, cityId: 'new_york' })).status).toBe(200); // 26 of 30 tokens
-    const res = await request(app).post('/api/tsp').send({ stops: STOPS_25, cityId: 'new_york' });
+    expect((await request(app).post('/api/optimize').send({ stops: STOPS_25, roundTrip: true, cityId: 'new_york' })).status).toBe(200); // 26 of 30 tokens
+    const res = await request(app).post('/api/optimize').send({ stops: STOPS_25, roundTrip: true, cityId: 'new_york' });
     expect(res.status).toBe(429);
     expectSecurityHeaders(res);
     expect(res.headers['retry-after']).toBe('3'); // 22 tokens short at 10 per second = 2.2 s
   });
 
-  test('Retry-After for a 10-per-hour bucket (the saved-routes write limit) is 360 s', () => {
+  test('Retry-After for a slow (10 per hour) bucket is 360 s', () => {
     jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
     const limiter = rateLimiter(10, 10 / 3600);
     const headers = {};

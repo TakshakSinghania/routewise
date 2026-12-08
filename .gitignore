@@ -64,7 +64,8 @@ typings/
 
 # dotenv environment variables file
 .env
-.env.test
+.env.*
+!.env.example
 
 # parcel-bundler cache
 .cache
@@ -97,4 +98,8 @@ dist/
 *.sqlite
 *.sqlite3
 database.sqlite
+# Map importer writes <city>.json.tmp then renames it; a crash can leave one behind
+*.tmp
 
+# Local editor / AI-tool settings (dev-server launch configs, permissions)
+.claude/
