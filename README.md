@@ -1,11 +1,53 @@
 # RouteWise
 
-Route planning on real OpenStreetMap road networks, with the algorithms built from scratch:
-**Dijkstra** and **A\*** on a custom binary **MinHeap**, and stop-order optimisation with
-**Nearest Neighbor** and **2-opt**, checked against the exact optimum. The search itself can be
-replayed node by node on the map.
+```text
+██████╗  ██████╗ ██╗   ██╗████████╗███████╗██╗    ██╗██╗███████╗███████╗
+██╔══██╗██╔═══██╗██║   ██║╚══██╔══╝██╔════╝██║    ██║██║██╔════╝██╔════╝
+██████╔╝██║   ██║██║   ██║   ██║   █████╗  ██║ █╗ ██║██║███████╗█████╗
+██╔══██╗██║   ██║██║   ██║   ██║   ██╔══╝  ██║███╗██║██║╚════██║██╔══╝
+██║  ██║╚██████╔╝╚██████╔╝   ██║   ███████╗╚███╔███╔╝██║███████║███████╗
+╚═╝  ╚═╝ ╚═════╝  ╚═════╝    ╚═╝   ╚══════╝ ╚══╝╚══╝ ╚═╝╚══════╝╚══════╝
+```
+
+[![Live Demo](https://img.shields.io/badge/Demo-Live_on_Vercel-success?style=flat&logo=vercel)](https://routewise-seven.vercel.app)
+[![CI](https://github.com/TakshakSinghania/routewise/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/TakshakSinghania/routewise/actions/workflows/ci.yml)
+[![Backend tests](https://img.shields.io/badge/backend_tests-285_passing-brightgreen?style=flat&logo=jest)](#tests)
+[![Frontend tests](https://img.shields.io/badge/frontend_tests-13_passing-brightgreen?style=flat&logo=vitest&logoColor=white)](#tests)
+
+[![Node.js](https://img.shields.io/badge/Node.js-20.19%2B_%7C_22.12%2B-5FA04E?style=flat&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![React](https://img.shields.io/github/package-json/dependency-version/TakshakSinghania/routewise/react?filename=frontend%2Fpackage.json&style=flat&logo=react&label=React&color=61DAFB)](https://react.dev/)
+[![MapLibre GL](https://img.shields.io/github/package-json/dependency-version/TakshakSinghania/routewise/maplibre-gl?filename=frontend%2Fpackage.json&style=flat&logo=maplibre&label=MapLibre%20GL&color=396CB2)](https://maplibre.org/)
+
+> [!IMPORTANT]
+> **GRAPH OPTIMIZATION ENGINE**
+>
+> **RouteWise** is a full-stack route planning and stop-order optimization engine running on real
+> **OpenStreetMap** road networks, drawn on a **MapLibre GL** map with **OpenFreeMap** vector tiles.
+> The algorithms are built from scratch: **Dijkstra** and **A\*** on a custom binary **`MinHeap`**,
+> and multi-stop ordering — an asymmetric, one-way-aware **Traveling Salesperson Problem** — solved
+> with **Nearest Neighbor** and **2-opt** and checked against an **exact branch-and-bound** optimum
+> for up to 8 movable stops. Every search can be replayed node by node on the map.
+>
+> Dijkstra and A\* are exact, and the server refuses to answer if they ever disagree; Nearest
+> Neighbor and 2-opt are heuristics and labelled as such. Routes measure road distance, not travel
+> time, within five bundled city areas of about 2.2 × 1.7 km each.
 
 Live demo: <https://routewise-seven.vercel.app>
+
+## Table of Contents
+
+- [What you can do](#what-you-can-do)
+  - [Routing areas](#routing-areas)
+- [Architecture](#architecture)
+- [Algorithms](#algorithms)
+- [API](#api)
+- [Running locally](#running-locally)
+  - [Environment variables](#environment-variables)
+  - [Tests](#tests)
+  - [Rebuilding the road data](#rebuilding-the-road-data)
+- [Deploying](#deploying)
+- [Limitations](#limitations)
+- [License](#license)
 
 ## What you can do
 
@@ -241,5 +283,7 @@ backend to the frontend's exact origin.
 
 ## License
 
-MIT. Designed and built by Takshak Singhania. Map data © OpenStreetMap contributors (ODbL);
+No open-source license has been chosen yet: the repository has no `LICENSE` file.
+
+Designed and engineered by **Takshak Singhania**. Map data © OpenStreetMap contributors (ODbL);
 basemap by OpenFreeMap; place search by Photon (komoot).
