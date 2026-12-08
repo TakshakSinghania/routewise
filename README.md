@@ -1,267 +1,245 @@
-# RouteWise - Interactive Pathfinding & Delivery Route Optimization Engine
+# RouteWise
 
-```text
-██████╗  ██████╗ ██╗   ██╗████████╗███████╗██╗    ██╗██╗███████╗███████╗
-██╔══██╗██╔═══██╗██║   ██║╚══██╔══╝██╔════╝██║    ██║██║██╔════╝██╔════╝
-██████╔╝██║   ██║██║   ██║   ██║   █████╗  ██║ █╗ ██║██║███████╗█████╗  
-██╔══██╗██║   ██║██║   ██║   ██║   ██╔══╝  ██║███╗██║██║╚════██║██╔══╝  
-██║  ██║╚██████╔╝╚██████╔╝   ██║   ███████╗╚███╔███╔╝██║███████║███████╗
-╚═╝  ╚═╝ ╚═════╝  ╚═════╝    ╚═╝   ╚══════╝ ╚══╝╚══╝ ╚═╝╚══════╝╚══════╝
+Route planning on real OpenStreetMap road networks, with the algorithms built from scratch:
+**Dijkstra** and **A\*** on a custom binary **MinHeap**, and stop-order optimisation with
+**Nearest Neighbor** and **2-opt**, checked against the exact optimum. The search itself can be
+replayed node by node on the map.
+
+Live demo: <https://routewise-seven.vercel.app>
+
+## What you can do
+
+- **Plan a route** — search for real places (inside the routing area), type coordinates, or click
+  the map. Add up to 10 stops, reorder, remove, swap start and destination, or make a round trip.
+  Drag a marker to move a stop. Every point is snapped to the nearest road node.
+- **See the result** — total road distance, per-leg distances, nodes settled, measured search time.
+  One-way streets are respected.
+- **Replay the search** — watch Dijkstra or A\* settle nodes, grow its search tree and push its
+  frontier, with play / pause / step / reset / speed and a scrubber. Both algorithms run on every
+  leg, so the panel compares the nodes each one needed for the same distance.
+- **Optimise the stop order** — compares your order, Nearest Neighbor, Nearest Neighbor + 2-opt, and
+  (up to 8 movable stops) the exact optimum, all on the same one-way-aware road distance table.
+  Shows distance saved and the percentage, the time of each step, and the 2-opt progress. One
+  click applies the optimised order.
+- **Inspect the road graph** — overlay every edge the router uses, one-way streets in orange (with
+  arrows when zoomed in).
+- **Share** — the URL always encodes the city, stops, round-trip setting and algorithm.
+
+### Routing areas
+
+The road graphs are bundled extracts of OpenStreetMap (≈2.2 × 1.7 km each):
+
+| City | Area | Road nodes |
+|---|---|---|
+| New York | Lower Manhattan | 5,746 |
+| London | Covent Garden & South Bank | 6,380 |
+| Paris | Île de la Cité & Le Marais | 4,601 |
+| Tokyo | Shibuya | 6,206 |
+| Seoul | Jung-gu & Jongno | 4,436 |
+
+Points more than 500 m from the area's road network are refused with an explanation.
+
+## Architecture
+
+```
+frontend/  React 19 + Vite, MapLibre GL (OpenFreeMap vector tiles)
+  src/App.jsx              state, API calls, layout (side panel / mobile bottom sheet)
+  src/map/MapView.jsx      map, markers, route + road-graph layers
+  src/map/searchOverlay.js canvas that draws the search replay over the map
+  src/lib/playback.js      replay model: legs on one timeline, frontier at any step
+  src/lib/stops.js         stop list operations, shareable-link encoding
+  src/components/          stop search box, route summary, search replay, optimiser panels
+
+backend/   Node.js + Express 5 (no database)
+  dsa/heap.js              binary MinHeap
+  dsa/graph.js             adjacency-list graph, Kosaraju strongly connected components
+  dsa/shortestPath.js      best-first search core → Dijkstra, A*; one-to-many Dijkstra
+  dsa/tsp.js               Nearest Neighbor, 2-opt, exact branch and bound, planStops
+  services/cityGraphs.js   loads data/map_*.json at startup, snapping, compact network export
+  services/geocoder.js     place search proxy (Photon), cached, with timeouts
+  routes/api.js            HTTP API
+  middleware/rateLimiter.js token bucket per client (IPv6 grouped by /64)
+  scripts/downloadMaps.js  rebuilds the road graphs from OpenStreetMap (Overpass API)
 ```
 
-[![Live Demo](https://img.shields.io/badge/Demo-Live_Vercel-success?style=flat&logo=vercel)](https://routewise-seven.vercel.app)
-[![Node.js Version](https://img.shields.io/badge/Node.js-v18+-green.svg)](https://nodejs.org/)
-[![React](https://img.shields.io/badge/React-18-61DAFB.svg?logo=react)](https://react.dev/)
-[![Leaflet](https://img.shields.io/badge/Leaflet-1.9-199900.svg?logo=leaflet)](https://leafletjs.com/)
-[![OpenStreetMap](https://img.shields.io/badge/OSM-Overpass_API-7EBC6F.svg?logo=openstreetmap)](https://www.openstreetmap.org/)
-[![Jest Tests](https://img.shields.io/badge/Tests-10_Passing-brightgreen.svg)](https://jestjs.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+**Data flow.** The browser never talks to OpenStreetMap services directly except for basemap tiles.
+Place search goes through the backend, which restricts results to the routing area, caches them
+and rate-limits them, so the public geocoder sees modest, polite traffic. Routing runs entirely on
+the backend's in-memory graphs (built once at startup, ~40 ms per city).
 
-> [!IMPORTANT]
-> **GRAPH OPTIMIZATION ENGINE**  
-> **RouteWise** is a full-stack algorithmic pathfinding and delivery route optimization platform built on authentic **OpenStreetMap (OSM)** road networks. It demonstrates real-world spatial graph ingestion, custom priority queue data structures (`MinHeap`), heuristic shortest-path exploration (**Dijkstra vs. A***), and NP-hard **Traveling Salesperson Problem (TSP)** heuristic approximation using **Nearest Neighbor** and **2-Opt local search**.
+**Why no database.** The previous version stored "saved routes" in SQLite behind an admin key that
+the UI never used. Routes are now shareable links instead: nothing to store, nothing to secure,
+and no native SQLite build on deploy.
 
----
+**Search replay.** For each leg, `/api/route` runs Dijkstra and A\* twice: once timed, once
+recording a trace (the order nodes were settled, each node's parent, and when each node entered
+the frontier). Traces refer to nodes by index; the browser fetches the city's node coordinates once
+(`/api/cities/:id/network`, ~65 kB gzipped) and draws frames on a canvas, converting Web Mercator to
+screen with one scale and offset per frame. Only the route changes the MapLibre sources, so replay
+never stalls the map.
 
-## Table of Contents
+## Algorithms
 
-- [Overview](#overview)
-- [System Architecture](#system-architecture)
-- [Tech Stack](#tech-stack)
-- [Algorithmic Core](#algorithmic-core)
-  - [1. Spatial Graph Construction](#1-spatial-graph-construction)
-  - [2. Shortest Path Search (Dijkstra vs. A*)](#2-shortest-path-search-dijkstra-vs-a)
-  - [3. Multi-Stop Route Optimization (TSP 2-Opt)](#3-multi-stop-route-optimization-tsp-2-opt)
-- [Complexity & Benchmarks](#complexity--benchmarks)
-- [API Reference](#api-reference)
-- [Local Development & Setup](#local-development--setup)
-- [Automated Testing](#automated-testing)
-- [License](#license)
+All weights are road-segment lengths in metres (Haversine between consecutive OSM nodes).
 
----
-
-## Overview
-
-Traditional mapping libraries rely on opaque black-box APIs. **RouteWise** implements the core graph theory and combinatorial optimization algorithms from first principles:
-- **Authentic Road Vectors**: Ingests multi-thousand node road networks with real street topology and one-ways across 5 global downtowns (**New York, London, Tokyo, Paris, Seoul**).
-- **Custom MinHeap Priority Queue**: High-performance $O(\log V)$ binary heap managing frontier node exploration.
-- **Shortest Path Visualizer**: Live step-by-step vertex exploration animations demonstrating the search frontier difference between uniform Dijkstra expansion and guided A* search.
-- **2-Opt TSP Optimizer**: Solves multi-stop delivery tours by computing all-pairs shortest paths and iteratively eliminating crossing road segments.
-- **Dynamic Benchmarking**: Live runtime comparison benchmarking heuristic approximations against exact brute-force ($O(N!)$) solvers.
-
----
-
-## System Architecture
-
-```text
-+-----------------------------------------------------------------------------------+
-|                                  CLIENT LAYER                                     |
-|                                                                                   |
-|   +---------------------------------------------------------------------------+   |
-|   |  React 18 + Vite + Tailwind CSS Dashboard                                 |   |
-|   |  - Leaflet Tile Map Visualizer              - Real-Time Vertex Animation  |   |
-|   |  - Multi-City Downtown Selector             - TSP Benchmark Charts        |   |
-|   +-------------------------------------+-------------------------------------+   |
-+-----------------------------------------|-----------------------------------------+
-                                          |
-                                    (REST / JSON)
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-|                                 CORE API SERVER                                   |
-|                             (Node.js + Express.js)                                |
-|                                                                                   |
-|  - Token Bucket Rate Limiter (10 req/s)    - Coordinate Snap-To-Road Engine       |
-|  - Multi-City Graph Cache Store            - Route Serialization (Sequelize)      |
-+------------------------+-----------------------------------+----------------------+
-                         |                                   |
-                         v                                   v
-+-----------------------------------+     +-----------------------------------------+
-|     DATA & SPATIAL ENGINE         |     |       ALGORITHMIC SOLVER LAYER          |
-|                                   |     |                                         |
-|  - OSM Vector Ingestion (.json)   |     |  - Binary MinHeap (O(log V) extract)    |
-|  - Haversine Geodesic Distance    |     |  - Dijkstra Shortest Path Search        |
-|  - Adjacency List Graph (V, E)    |     |  - A* Search (Haversine Heuristic)      |
-|  - SQLite Saved Route Ledger      |     |  - Nearest Neighbor + 2-Opt Local Search|
-+-----------------------------------+     +-----------------------------------------+
-```
-
----
-
-## Tech Stack
-
-| Layer | Technology | Version | Purpose |
+| Algorithm | Where | Time | Notes |
 |---|---|---|---|
-| **Frontend UI** | React.js / Vite | 18.x / 8.x | High-performance single page spatial visualization |
-| **Mapping & GIS** | Leaflet / React-Leaflet | 1.9.x | Interactive tile rendering, polyline paths, waypoint markers |
-| **Styling & Charts** | Tailwind CSS / Chart.js | 3.x / 4.x | Dark glassmorphism theme & algorithmic runtime benchmarks |
-| **Backend API** | Node.js / Express.js | 20+ / 5.x | REST API routing and asynchronous algorithm execution |
-| **ORM & Database** | Sequelize / SQLite3 | 6.x | Persistence store for saved routes and benchmark logs |
-| **Testing** | Jest / Supertest | 30.x | Unit and API integration test suites (10 tests) |
+| MinHeap | `dsa/heap.js` | push/pop O(log n) | array-backed binary heap with a priority function |
+| Dijkstra | `dsa/shortestPath.js` | O((V+E) log V) | lazy deletion (stale entries skipped on pop), stops when the goal is settled |
+| A\* | `dsa/shortestPath.js` | O((V+E) log V) | f = g + Haversine distance to goal; consistent because every edge is at least as long as the straight line between its ends (verified by tests on all bundled data) |
+| One-to-many Dijkstra | `dsa/shortestPath.js` | O((V+E) log V) per source | builds the n × n stop distance table with n searches, not n² |
+| Nearest Neighbor | `dsa/tsp.js` | O(n²) | greedy construction from the start |
+| 2-opt | `dsa/tsp.js` | O(n³) per pass | reverses route sections; re-measures the whole route for each candidate because on one-way roads reversing a section changes every leg inside it |
+| Exact order | `dsa/tsp.js` | O((n−1)!) worst case | branch and bound over every order; used only with ≤ 8 movable stops |
 
----
+Dijkstra and A\* are exact; the server refuses to answer if they ever disagree. Nearest Neighbor
+and 2-opt are heuristics, labelled as such in the UI. Choosing the order is an asymmetric TSP: the
+start is fixed, and either the route returns to it (round trip) or the destination is fixed too.
 
-## Algorithmic Core
+Stops snap only to the city's largest strongly connected component, so any stop can reach any
+other; one-way stubs cut off at the map edge stay in the graph for routing but never host a stop.
 
-### 1. Spatial Graph Construction
-Road networks are modeled as weighted directed graphs $G = (V, E)$ using an in-memory **Adjacency List**. Edge weights are computed via the **Haversine formula**, calculating the great-circle distance between two latitude/longitude points on Earth:
+## API
 
-$$d = 2R \arcsin\left(\sqrt{\sin^2\left(\frac{\Delta \varphi}{2}\right) + \cos(\varphi_1)\cos(\varphi_2)\sin^2\left(\frac{\Delta \lambda}{2}\right)}\right)$$
+Base URL `http://localhost:5001/api`. JSON in and out; errors are `{ "error": "message" }` with
+`400` (invalid input, point outside the area), `404`, `413` (body over 100 kB), `422` (no road
+path), `429` (rate limited, with `Retry-After`), `502/504` (place search provider failed / timed
+out) or a generic `500`. Coordinates are `{ lat, lng }`; paths are `[lat, lng]` pairs. Requests that
+take a city use `cityId` (default `new_york`).
 
-### 2. Shortest Path Search (Dijkstra vs. A*)
-* **Dijkstra's Algorithm**: Dispatches a uniform wavefront from the source node, exploring vertices in strictly increasing order of path distance.
-* **A\* Search**: Augments vertex priority with an admissible heuristic function $f(n) = g(n) + h(n)$, where $g(n)$ is the exact distance from start, and $h(n)$ is the straight-line Haversine distance to the goal.
+| Method & path | Body / query | Returns |
+|---|---|---|
+| `GET /cities` | | `{ cities: [{ id, name, area, bounds, center, nodes, edges }] }` |
+| `GET /cities/:cityId/network` | | `{ nodes: [lat, lng, …], segments: [a, b, oneway, …] }` (cacheable) |
+| `POST /snap` | `{ cityId, lat, lng }` | `{ lat, lng, snapDistance }` |
+| `POST /route` | `{ cityId, stops: 2–10, roundTrip? }` | `{ stops, distance, legs: [{ from, to, distance, dijkstra, astar }] }`; each algorithm: `{ distance, nodesVisited, timeMs, path, trace }` |
+| `POST /optimize` | `{ cityId, stops: 3–25, roundTrip? }` | `{ original, nearestNeighbor, optimized: { order, distance, timeMs, moves, steps }, exact \| null, matrixMs, legs, path }` |
+| `GET /geocode` | `?cityId=&q=` (2–100 chars) | `{ results: [{ id, name, detail, kind, lat, lng }] }` |
+| `GET /health` (no `/api`) | | `{ status: "ok" }` |
 
-```text
-[Dijkstra Search Frontier]                [A* Search Frontier]
-     ┌─────────────┐                           ┌─────────────┐
-     │  *   *   *  │                           │             │
-     │ *  START  * │                           │  START ===> │=====> [DEST]
-     │  *   *   *  │                           │             │
-     └─────────────┘                           └─────────────┘
- (Uniform 360° Expansion)                 (Goal-Directed Heuristic Beam)
-```
+Without `roundTrip`, `/optimize` keeps the last stop as the destination and needs at least two stops
+between start and destination.
 
-### 3. Multi-Stop Route Optimization (TSP 2-Opt)
-For $N$ delivery waypoints:
-1. **Distance Matrix Computation**: Pre-computes all-pairs shortest paths using Dijkstra ($O(N \cdot (V+E)\log V)$).
-2. **Nearest Neighbor Heuristic**: Constructs a greedy initial Hamiltonian path starting from the depot.
-3. **2-Opt Local Search**: Iteratively evaluates edge swaps $(u, v)$ and $(x, y) \rightarrow (u, x)$ and $(v, y)$ until no 2-edge exchange reduces the total tour length:
+## Running locally
 
-$$\Delta \text{dist} = \text{dist}(u, x) + \text{dist}(v, y) - (\text{dist}(u, v) + \text{dist}(x, y)) < 0$$
+Requires Node.js 20.19+ or 22.12+ (the frontend toolchain, Vite 8, needs it; the backend runs on any Node 20+).
 
----
-
-## Complexity & Benchmarks
-
-| Algorithm | Type | Time Complexity | Space Complexity | Optimality Guarantee |
-|---|---|---|---|---|
-| **Dijkstra's Algorithm** | Shortest Path | $O((V + E) \log V)$ | $O(V)$ | Optimal shortest path |
-| **A* Search** | Shortest Path | $O((V + E) \log V)$ | $O(V)$ | Optimal (admissible $h(n)$) |
-| **Nearest Neighbor** | TSP Approximation | $O(N^2)$ | $O(N)$ | Sub-optimal greedy tour |
-| **2-Opt Optimization** | TSP Local Search | $O(k \cdot N^2)$ | $O(N)$ | Eliminates edge crossings |
-| **Brute Force TSP** | Exact Search | $O(N!)$ | $O(N)$ | Globally optimal baseline |
-
----
-
-## API Reference
-
-### Base URL
-```text
-http://localhost:5000/api
-```
-
-#### 1. Set City Graph
-`POST /api/set-city`
-```json
-// Request
-{ "cityId": "new_york" } // 'new_york' | 'london' | 'tokyo' | 'paris' | 'seoul'
-
-// Response: 200 OK
-{
-  "success": true,
-  "name": "New York",
-  "bounds": [[40.705, -74.015], [40.725, -73.995]],
-  "center": [40.715, -74.005],
-  "nodesLoaded": 14820
-}
-```
-
-#### 2. Coordinate Road Snapping
-`POST /api/snap`
-```json
-// Request
-{ "lat": 40.7128, "lng": -74.0060 }
-
-// Response: 200 OK
-{
-  "id": "node_98124",
-  "lat": 40.71278,
-  "lng": -74.00602
-}
-```
-
-#### 3. Shortest Path Search
-`POST /api/shortest-path`
-```json
-// Request
-{
-  "start": { "lat": 40.7128, "lng": -74.0060 },
-  "end": { "lat": 40.7200, "lng": -73.9980 },
-  "algorithm": "A*" // 'Dijkstra' | 'A*'
-}
-
-// Response: 200 OK
-{
-  "distance": 1420.5,
-  "nodesVisited": 184,
-  "timeMs": 4.2,
-  "path": [{ "lat": 40.71278, "lng": -74.00602 }, ...],
-  "exploredNodes": [{ "lat": 40.7130, "lng": -74.0055 }, ...]
-}
-```
-
-#### 4. Algorithmic TSP Benchmark
-`POST /api/benchmark`
-```json
-// Request: Max 10 stops
-{ "stops": [{ "lat": 40.712, "lng": -74.006 }, { "lat": 40.718, "lng": -74.001 }, { "lat": 40.722, "lng": -73.995 }] }
-
-// Response: 200 OK
-{
-  "stopsCount": 3,
-  "approximation": { "timeMs": 0.32, "distance": 2840.1 },
-  "exact": { "timeMs": 1.45, "distance": 2840.1 }
-}
-```
-
----
-
-## Local Development & Setup
-
-### Prerequisites
-* **Node.js**: v18.0.0+ or v20.0.0+
-* **npm**: v9+
-
-### 1. Clone the Repository
 ```bash
 git clone https://github.com/TakshakSinghania/routewise.git
 cd routewise
 ```
 
-### 2. Backend Setup
 ```bash
-cd backend
-npm install
-npm test          # Executes all 10 automated unit & integration tests
-npm start         # Starts backend API on http://localhost:5000
+cd backend && npm install && npm run dev
 ```
 
-### 3. Frontend Setup (Separate Terminal)
-```bash
-cd frontend
-npm install
-npm run dev       # Starts Vite React application on http://localhost:5173
-```
-
----
-
-## Automated Testing
+The API listens on <http://localhost:5001>. In a second terminal:
 
 ```bash
-cd backend
-npm test
+cd frontend && npm install && npm run dev
 ```
 
-Executes 10 tests across:
-* **Binary MinHeap**: Priority verification, element insertions, and $O(\log N)$ extraction.
-* **Graph Structure**: Grid graph generation, vertex connectivity, and bidirectional edge handling.
-* **Pathfinding Invariants**: Shortest-path verification for Dijkstra and A* heuristics.
-* **TSP Approximations**: Nearest Neighbor valid tour generation and 2-Opt edge minimization.
-* **API Integration**: Endpoint validation for `/health`, `/api/set-city`, `/api/snap`, and `/api/benchmark`.
+Open <http://localhost:5173>. In development Vite forwards `/api` to the backend, so no CORS or
+environment setup is needed.
 
----
+### Environment variables
 
-## 📄 License
+Backend (`backend/.env`, see `.env.example`; all optional):
 
-MIT License. Designed and engineered by **Takshak Singhania**.
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `5001` | HTTP port (5000 is taken by AirPlay on macOS) |
+| `CORS_ORIGINS` | production frontend + Vite ports 5173/4173 on localhost | comma-separated exact origins allowed to call the API from a browser |
+| `TRUST_PROXY_HOPS` | unset (off) | number of reverse proxies in front of the app, for per-client rate limiting; a wrong value lets clients spoof their IP, so set it only after checking your proxy chain |
+| `GEOCODER_URL` | `https://photon.komoot.io/api/` | Photon-compatible search endpoint (self-host for heavier traffic) |
+| `OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | used only by `npm run download-maps` |
+
+Frontend (build time):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_API_URL` | `/api` | API base URL in production builds, e.g. `https://api.example.com/api` |
+| `VITE_MAP_STYLE_URL` | OpenFreeMap Positron | any MapLibre style URL |
+| `API_PROXY_TARGET` | `http://localhost:5001` | where `vite dev`/`vite preview` forward `/api` |
+
+No API keys are needed anywhere.
+
+### Tests
+
+```bash
+cd backend && npm test        # Jest + Supertest
+cd frontend && npm test       # Vitest
+cd frontend && npm run build  # production build
+node backend/scripts/smoke.mjs http://localhost:5001   # end-to-end against a running server
+```
+
+The backend suite checks Dijkstra and A\* against an independent Bellman-Ford on 40 random directed
+graphs (every reachable pair, unreachable pairs, valid edge-by-edge paths), one-way streets,
+disconnected graphs, zero-weight cycles, heap order against a sorted array, search-trace
+consistency, the exact optimiser against an unpruned brute force, 2-opt local optimality on
+asymmetric distances, stop plans on every bundled city re-measured with A\*, edge weights vs.
+straight-line length on all data, and the HTTP API (validation, errors, geocoder failures and
+caching, CORS, security headers, rate limits, startup), and the map importer (one-way rules; failed or truncated Overpass replies never overwrite data) — 285 tests. The frontend suite (13 tests)
+covers stop editing, the shareable-URL format (including malformed and out-of-area stops) and the
+search-replay timeline.
+
+### Rebuilding the road data
+
+```bash
+cd backend && npm run download-maps            # all cities
+cd backend && npm run download-maps -- london  # one city
+```
+
+The importer keeps only roads open to cars (no `access`/`motor_vehicle=no|private`, no areas) and
+reads direction from `oneway:motor_vehicle`, then `oneway:vehicle`, then `oneway`:
+`yes`/`true`/`1` one way along the way, `-1`/`reverse` one way against it, `no`/`false`/`0` both
+ways; untagged roundabouts and motorways are one way. Ways tagged `reversible` or `alternating`
+change direction during the day, so they are left out rather than guessed. Each city's file is
+written only after its download succeeds, via a temporary file and a rename; an HTTP error, a
+network failure, a non-JSON or cut-off body, a 200 reply carrying a runtime-error `remark`
+(Overpass's way of reporting a truncated result) or a reply with no roads stops the run and
+leaves the existing files untouched. If the public
+server is busy, retry later or point `OVERPASS_URL` at another Overpass instance.
+
+## Deploying
+
+Any Node host works for the backend (`npm start`) and any static host for the frontend
+(`npm run build` → `dist/`). Set `VITE_API_URL` on the frontend build and `CORS_ORIGINS` on the
+backend to the frontend's exact origin.
+
+## Limitations
+
+- **Small areas.** Each city covers a few square kilometres; routing outside them is refused.
+  Roads are cut at the area's edge, so a route can't leave the box and come back, and it can be
+  longer than the real best route near the boundary. One-way stubs cut off at the edge stay in the
+  graph for routing, but stops snap only to its largest strongly connected part.
+- **Distance, not time.** The graphs carry no speed limits or traffic, so no travel time is shown,
+  and a "shortest" route may use a slow side street over a fast main road.
+- **Not modelled:** turn restrictions (no left turn, no U-turn), time-of-day or vehicle-type access
+  (`oneway:conditional`, `access:conditional`, bus lanes), barriers and gates on otherwise open roads.
+- **Bundled data predates the current importer.** The shipped graphs (`backend/data/map_*.json`,
+  November 2026) were built by the previous importer, which differs from today's rules:
+  - only `oneway=yes` made a road one way, so `oneway=-1`/`reverse` streets, `oneway=true`/`1`,
+    roundabouts and motorways not also tagged `oneway=yes` are treated as **two-way**, and
+    `oneway:motor_vehicle`/`oneway:vehicle` are ignored;
+  - `reversible`/`alternating` ways are treated as two-way instead of being left out;
+  - it excluded only `footway`, `pedestrian`, `path` and `steps`, with no access filter, so
+    `cycleway`, `track`, `bridleway`, `service`, `construction`/`proposed` and private or no-car
+    roads can appear in routes.
+
+  Run `npm run download-maps` to rebuild with the current rules. When this version was prepared
+  (December 2026) overpass-api.de answered HTTP 502 and the kumi.systems mirror answered with an
+  XML error page, so the data could not be refreshed; nothing was edited by hand. A failed
+  download leaves the existing files untouched (covered by `tests/downloadMaps.test.js`).
+- **OSM itself** can be incomplete or wrongly tagged; the router follows the data as it is.
+- **Basemap tiles** come from the public OpenFreeMap server. Dense areas (Seoul, Tokyo) have large
+  vector tiles and can take several seconds to appear on slow connections; routes, markers and the
+  area outline do not wait for them.
+- **Place search** uses the public Photon instance (fair use); heavy traffic should point
+  `GEOCODER_URL` at a self-hosted Photon. Search results are limited to the routing area.
+- Server timings are single runs of sub-millisecond work and vary between requests.
+
+## License
+
+MIT. Designed and built by Takshak Singhania. Map data © OpenStreetMap contributors (ODbL);
+basemap by OpenFreeMap; place search by Photon (komoot).

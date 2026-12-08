@@ -1,156 +1,131 @@
 const MinHeap = require('./heap');
+const { haversine } = require('./geo');
 
 /**
- * Dijkstra's Algorithm
- * Finds the shortest path from startNode to endNode.
+ * Best-first search over non-negative edge weights, shared by Dijkstra and A*.
+ *
+ * Nodes leave the priority queue in order of f = g + h, where g is the best known road distance
+ * from the start and h(node) estimates the rest. With h = 0 this is Dijkstra's algorithm. With a
+ * consistent h (never more than edge weight + h of the next node) a node's g is final when it is
+ * settled, so the search can keep a closed set and stop as soon as the goal is settled.
+ * Stale queue entries are skipped on pop (lazy deletion) instead of a decrease-key operation.
+ *
+ * Time O((V + E) log V), space O(V).
+ *
+ * With options.trace the result also has `trace`, the order of the search for visualisation:
+ *   order[k]     node index settled at step k (steps count from 0)
+ *   parents[k]   node index it was reached from (-1 for the start)
+ *   discovered   flat [nodeIndex, step, ...]: the node first entered the frontier once `step`
+ *                nodes had been settled (the start: step 0)
  */
-function dijkstra(graph, startNode, endNode) {
-  const startTime = performance.now();
-  const distances = new Map();
-  const previous = new Map();
-  const pq = new MinHeap(el => el.priority);
-  const visited = new Set();
-  
-  let nodesVisited = 0;
-  const exploredNodes = [];
-
-  for (const node of graph.getAllNodes()) {
-    distances.set(node.id, Infinity);
-    previous.set(node.id, null);
+function bestFirstSearch(graph, start, goal, h, { trace = false } = {}) {
+  if (!graph.getNode(start) || !graph.getNode(goal)) {
+    throw new Error('Start and goal must be nodes of the graph.');
   }
+  const t0 = performance.now();
+  const dist = new Map([[start, 0]]);
+  const prev = new Map();
+  const settled = new Set();
+  const pq = new MinHeap(entry => entry.f);
+  const record = trace ? { order: [], parents: [], discovered: [graph.getNode(start).index, 0] } : null;
+  const indexOf = id => graph.getNode(id).index;
 
-  distances.set(startNode, 0);
-  pq.push({ id: startNode, priority: 0 });
-
+  pq.push({ id: start, f: h(start) });
   while (!pq.isEmpty()) {
-    const current = pq.pop();
-
-    if (visited.has(current.id)) continue;
-    visited.add(current.id);
-    nodesVisited++;
-    
-    // Track exploration sequence for visualization (cap at 1500 to prevent payload bloat)
-    if (exploredNodes.length < 1500) {
-      exploredNodes.push(current.id);
+    const { id } = pq.pop();
+    if (settled.has(id)) continue; // stale entry
+    settled.add(id);
+    if (record) {
+      record.order.push(indexOf(id));
+      record.parents.push(prev.has(id) ? indexOf(prev.get(id)) : -1);
     }
+    if (id === goal) break;
 
-    if (current.id === endNode) break;
-
-    const neighbors = graph.getNeighbors(current.id);
-    for (const neighbor of neighbors) {
-      if (visited.has(neighbor.node)) continue;
-
-      const candidateDistance = distances.get(current.id) + neighbor.weight;
-      if (candidateDistance < distances.get(neighbor.node)) {
-        distances.set(neighbor.node, candidateDistance);
-        previous.set(neighbor.node, current.id);
-        pq.push({ id: neighbor.node, priority: candidateDistance });
+    const g = dist.get(id);
+    for (const { node, weight } of graph.getNeighbors(id)) {
+      if (settled.has(node)) continue;
+      const candidate = g + weight;
+      const known = dist.get(node);
+      if (known === undefined || candidate < known) {
+        if (record && known === undefined) record.discovered.push(indexOf(node), settled.size);
+        dist.set(node, candidate);
+        prev.set(node, id);
+        pq.push({ id: node, f: candidate + h(node) });
       }
     }
   }
+  const timeMs = performance.now() - t0;
 
-  const computationTime = performance.now() - startTime;
-  return reconstructPath(previous, endNode, nodesVisited, distances.get(endNode), computationTime, exploredNodes);
-}
-
-/**
- * Haversine distance heuristic for A*
- */
-function heuristic(nodeA, nodeB) {
-  const R = 6371e3; // metres
-  const φ1 = nodeA.y * Math.PI/180;
-  const φ2 = nodeB.y * Math.PI/180;
-  const Δφ = (nodeB.y - nodeA.y) * Math.PI/180;
-  const Δλ = (nodeB.x - nodeA.x) * Math.PI/180;
-
-  const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) +
-            Math.cos(φ1) * Math.cos(φ2) *
-            Math.sin(Δλ/2) * Math.sin(Δλ/2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-
-  return R * c; // in metres
-}
-
-/**
- * A* Search Algorithm
- */
-function aStar(graph, startNode, endNode) {
-  const startTime = performance.now();
-  const distances = new Map(); // g-score
-  const previous = new Map();
-  const pq = new MinHeap(el => el.priority); // priority is f-score
-  const visited = new Set();
-  
-  let nodesVisited = 0;
-  const exploredNodes = [];
-  const targetNodeData = graph.getNode(endNode);
-
-  for (const node of graph.getAllNodes()) {
-    distances.set(node.id, Infinity);
-    previous.set(node.id, null);
-  }
-
-  distances.set(startNode, 0);
-  pq.push({ id: startNode, priority: 0 });
-
-  while (!pq.isEmpty()) {
-    const current = pq.pop();
-
-    if (visited.has(current.id)) continue;
-    visited.add(current.id);
-    nodesVisited++;
-
-    if (exploredNodes.length < 1500) {
-      exploredNodes.push(current.id);
-    }
-
-    if (current.id === endNode) break;
-
-    const neighbors = graph.getNeighbors(current.id);
-
-    for (const neighbor of neighbors) {
-      if (visited.has(neighbor.node)) continue;
-
-      const gScore = distances.get(current.id) + neighbor.weight;
-      if (gScore < distances.get(neighbor.node)) {
-        distances.set(neighbor.node, gScore);
-        previous.set(neighbor.node, current.id);
-        
-        const neighborNodeData = graph.getNode(neighbor.node);
-        const hScore = heuristic(neighborNodeData, targetNodeData);
-        const fScore = gScore + hScore;
-        
-        pq.push({ id: neighbor.node, priority: fScore });
-      }
-    }
-  }
-
-  const computationTime = performance.now() - startTime;
-  return reconstructPath(previous, endNode, nodesVisited, distances.get(endNode), computationTime, exploredNodes);
-}
-
-function reconstructPath(previous, endNode, nodesVisited, totalDistance, computationTime, exploredNodes) {
+  const reached = settled.has(goal);
   const path = [];
-  let current = endNode;
-  
-  if (previous.get(current) !== null || totalDistance === 0) {
-    while (current !== null) {
-      path.unshift(current);
-      current = previous.get(current);
-    }
+  if (reached) {
+    for (let node = goal; node !== undefined; node = prev.get(node)) path.push(node);
+    path.reverse();
   }
+  const result = { path, distance: reached ? dist.get(goal) : null, nodesVisited: settled.size, timeMs };
+  if (record) result.trace = record;
+  return result;
+}
 
-  return {
-    path: path.length > 1 || totalDistance === 0 ? path : [], 
-    distance: totalDistance === Infinity ? -1 : totalDistance,
-    nodesVisited,
-    computationTime,
-    exploredNodes
+function dijkstra(graph, start, goal, options) {
+  return bestFirstSearch(graph, start, goal, () => 0, options);
+}
+
+// Straight-line (Haversine) distance to the goal: admissible and consistent when edge weights
+// are at least the Haversine length of the edge, which is how the road graphs are built.
+function haversineHeuristic(graph, goal) {
+  const target = graph.getNode(goal);
+  return id => {
+    const node = graph.getNode(id);
+    return haversine(node.y, node.x, target.y, target.x);
   };
 }
 
-module.exports = {
-  dijkstra,
-  aStar,
-  heuristic
-};
+// options.heuristic(graph, goal) -> (nodeId -> estimate) replaces the Haversine heuristic,
+// e.g. for graphs whose coordinates are not latitude/longitude.
+function aStar(graph, start, goal, options = {}) {
+  if (!graph.getNode(goal)) throw new Error('Start and goal must be nodes of the graph.');
+  const makeHeuristic = options.heuristic || haversineHeuristic;
+  return bestFirstSearch(graph, start, goal, makeHeuristic(graph, goal), options);
+}
+
+/**
+ * Shortest paths from one start node to several targets with a single Dijkstra search, which
+ * stops once every target is settled (used for the stop-to-stop distance table: one search per
+ * stop instead of one per pair). Returns one { distance, path } per target, in target order;
+ * an unreachable target gets distance null and an empty path.
+ */
+function dijkstraToMany(graph, start, targets) {
+  const dist = new Map([[start, 0]]);
+  const prev = new Map();
+  const settled = new Set();
+  const remaining = new Set(targets);
+  const pq = new MinHeap(entry => entry.f);
+  pq.push({ id: start, f: 0 });
+
+  while (!pq.isEmpty() && remaining.size > 0) {
+    const { id } = pq.pop();
+    if (settled.has(id)) continue;
+    settled.add(id);
+    remaining.delete(id);
+    const g = dist.get(id);
+    for (const { node, weight } of graph.getNeighbors(id)) {
+      if (settled.has(node)) continue;
+      const candidate = g + weight;
+      if (candidate < (dist.get(node) ?? Infinity)) {
+        dist.set(node, candidate);
+        prev.set(node, id);
+        pq.push({ id: node, f: candidate });
+      }
+    }
+  }
+
+  return targets.map(target => {
+    if (!settled.has(target)) return { distance: null, path: [] };
+    const path = [];
+    for (let node = target; node !== undefined; node = prev.get(node)) path.push(node);
+    return { distance: dist.get(target), path: path.reverse() };
+  });
+}
+
+module.exports = { dijkstra, aStar, dijkstraToMany, bestFirstSearch };
