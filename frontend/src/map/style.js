@@ -1,10 +1,7 @@
-// Basemap: OpenFreeMap's "Positron" vector style (free, no API key, OpenStreetMap data:
-// https://openfreemap.org). If it cannot be loaded, fall back to the standard OpenStreetMap
-// raster tiles, whose usage policy allows light interactive use with attribution:
-// https://operations.osmfoundation.org/policies/tiles/
-export const VECTOR_STYLE_URL = import.meta.env.VITE_MAP_STYLE_URL || 'https://tiles.openfreemap.org/styles/positron';
-
-export const RASTER_FALLBACK = {
+// Basemap: the standard OpenStreetMap raster tiles, whose usage policy allows light interactive use
+// with attribution: https://operations.osmfoundation.org/policies/tiles/
+// Not OpenFreeMap's vector tiles: dense city ones are 0.3-0.7 MB each and often never arrived.
+const OSM_RASTER = {
   version: 8,
   sources: {
     osm: {
@@ -16,18 +13,20 @@ export const RASTER_FALLBACK = {
     },
   },
   layers: [
-    { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.85, 'raster-contrast': -0.1, 'raster-brightness-min': 0.08 } },
+    { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.8, 'raster-brightness-min': 0.4 } },
   ],
 };
 
-// Resolves to { style, fallback }: the vector style when reachable, else the raster one.
+// Resolves to { style, fallback }: the OpenStreetMap tiles, or VITE_MAP_STYLE_URL's style if set and reachable.
 export async function loadBasemapStyle() {
+  const url = import.meta.env.VITE_MAP_STYLE_URL;
+  if (!url) return { style: OSM_RASTER, fallback: false };
   try {
-    const response = await fetch(VECTOR_STYLE_URL, { signal: AbortSignal.timeout(8000) });
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error(String(response.status));
     return { style: await response.json(), fallback: false };
   } catch {
-    return { style: RASTER_FALLBACK, fallback: true };
+    return { style: OSM_RASTER, fallback: true };
   }
 }
 
