@@ -415,7 +415,7 @@ export default function App() {
         {!city && <div className="map-status" role="status">Connecting to the server… it can take a minute or two to wake up.</div>}
         {mapStatus.state === 'loading' && city && <div className="map-status">Loading map…</div>}
         {mapStatus.state === 'error' && <div className="map-status error" role="alert">The map could not be loaded. Routing still works from the search boxes.</div>}
-        {mapStatus.fallback && <div className="map-status subtle">Vector basemap unavailable; showing standard OpenStreetMap tiles.</div>}
+        {mapStatus.fallback && <div className="map-status subtle">Custom basemap unavailable; showing standard OpenStreetMap tiles.</div>}
       </main>
     </div>
   );

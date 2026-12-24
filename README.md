@@ -22,7 +22,7 @@
 > **GRAPH OPTIMIZATION ENGINE**
 >
 > **RouteWise** is a full-stack route planning and stop-order optimization engine running on real
-> **OpenStreetMap** road networks, drawn on a **MapLibre GL** map with **OpenFreeMap** vector tiles.
+> **OpenStreetMap** road networks, drawn on a **MapLibre GL** map with OpenStreetMap tiles.
 > The algorithms are built from scratch: **Dijkstra** and **A\*** on a custom binary **`MinHeap`**,
 > and multi-stop ordering — an asymmetric, one-way-aware **Traveling Salesperson Problem** — solved
 > with **Nearest Neighbor** and **2-opt** and checked against an **exact branch-and-bound** optimum
@@ -84,7 +84,7 @@ Points more than 500 m from the area's road network are refused with an explanat
 ## Architecture
 
 ```
-frontend/  React 19 + Vite, MapLibre GL (OpenFreeMap vector tiles)
+frontend/  React 19 + Vite, MapLibre GL (OpenStreetMap raster tiles)
   src/App.jsx              state, API calls, layout (side panel / mobile bottom sheet)
   src/map/MapView.jsx      map, markers, route + road-graph layers
   src/map/searchOverlay.js canvas that draws the search replay over the map
@@ -201,7 +201,7 @@ Frontend (build time):
 | Variable | Default | Purpose |
 |---|---|---|
 | `VITE_API_URL` | `/api` | API base URL in production builds, e.g. `https://api.example.com/api` |
-| `VITE_MAP_STYLE_URL` | OpenFreeMap Positron | any MapLibre style URL |
+| `VITE_MAP_STYLE_URL` | OpenStreetMap raster tiles | any MapLibre style URL |
 | `API_PROXY_TARGET` | `http://localhost:5001` | where `vite dev`/`vite preview` forward `/api` |
 
 No API keys are needed anywhere.
@@ -274,9 +274,9 @@ backend to the frontend's exact origin.
   XML error page, so the data could not be refreshed; nothing was edited by hand. A failed
   download leaves the existing files untouched (covered by `tests/downloadMaps.test.js`).
 - **OSM itself** can be incomplete or wrongly tagged; the router follows the data as it is.
-- **Basemap tiles** come from the public OpenFreeMap server. Dense areas (Seoul, Tokyo) have large
-  vector tiles and can take several seconds to appear on slow connections; routes, markers and the
-  area outline do not wait for them.
+- **Basemap tiles** come from the public OpenStreetMap server (light use only, no uptime guarantee);
+  heavy traffic should point `VITE_MAP_STYLE_URL` at another provider. Routes, markers and the area
+  outline do not wait for them.
 - **Place search** uses the public Photon instance (fair use); heavy traffic should point
   `GEOCODER_URL` at a self-hosted Photon. Search results are limited to the routing area.
 - Server timings are single runs of sub-millisecond work and vary between requests.
@@ -286,4 +286,4 @@ backend to the frontend's exact origin.
 No open-source license has been chosen yet: the repository has no `LICENSE` file.
 
 Designed and engineered by **Takshak Singhania**. Map data © OpenStreetMap contributors (ODbL);
-basemap by OpenFreeMap; place search by Photon (komoot).
+basemap by OpenStreetMap; place search by Photon (komoot).
