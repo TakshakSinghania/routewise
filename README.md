@@ -12,7 +12,7 @@
 [![Live Demo](https://img.shields.io/badge/Demo-Live_on_Vercel-success?style=flat&logo=vercel)](https://routewise-seven.vercel.app)
 [![CI](https://github.com/TakshakSinghania/routewise/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/TakshakSinghania/routewise/actions/workflows/ci.yml)
 [![Backend tests](https://img.shields.io/badge/backend_tests-285_passing-brightgreen?style=flat&logo=jest)](#tests)
-[![Frontend tests](https://img.shields.io/badge/frontend_tests-13_passing-brightgreen?style=flat&logo=vitest&logoColor=white)](#tests)
+[![Frontend tests](https://img.shields.io/badge/frontend_tests-15_passing-brightgreen?style=flat&logo=vitest&logoColor=white)](#tests)
 
 [![Node.js](https://img.shields.io/badge/Node.js-20.19%2B_%7C_22.12%2B-5FA04E?style=flat&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![React](https://img.shields.io/github/package-json/dependency-version/TakshakSinghania/routewise/react?filename=frontend%2Fpackage.json&style=flat&logo=react&label=React&color=61DAFB)](https://react.dev/)
@@ -221,9 +221,9 @@ disconnected graphs, zero-weight cycles, heap order against a sorted array, sear
 consistency, the exact optimiser against an unpruned brute force, 2-opt local optimality on
 asymmetric distances, stop plans on every bundled city re-measured with A\*, edge weights vs.
 straight-line length on all data, and the HTTP API (validation, errors, geocoder failures and
-caching, CORS, security headers, rate limits, startup), and the map importer (one-way rules; failed or truncated Overpass replies never overwrite data) — 285 tests. The frontend suite (13 tests)
+caching, CORS, security headers, rate limits, startup), and the map importer (one-way rules; failed or truncated Overpass replies never overwrite data) — 285 tests. The frontend suite (15 tests)
 covers stop editing, the shareable-URL format (including malformed and out-of-area stops) and the
-search-replay timeline.
+search-replay timeline, and waiting for a sleeping server at startup.
 
 ### Rebuilding the road data
 
