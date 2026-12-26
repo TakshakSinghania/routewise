@@ -26,10 +26,11 @@ export default function StopInput({ stop, placeholder, cityId, marker, busy, onP
   const listId = useId();
   const editing = useRef(false);
 
-  // Show the stop's name whenever it changes from outside (map click, drag, reorder).
+  // Show the stop's name whenever it changes from outside (map click, drag, reorder), and once a
+  // pick has been placed or rejected, so a rejected place does not stay in the box.
   useEffect(() => {
-    if (!editing.current) setText(stop.label);
-  }, [stop.label]);
+    if (!editing.current && !busy) setText(stop.label);
+  }, [stop.label, busy]);
 
   const coords = parseCoordinates(text);
   const query = text.trim();
