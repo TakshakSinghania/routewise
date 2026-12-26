@@ -1,6 +1,6 @@
 export function formatDistance(metres) {
   if (metres == null || !Number.isFinite(metres)) return '—';
-  if (metres < 1000) return `${Math.round(metres)} m`;
+  if (Math.round(metres) < 1000) return `${Math.round(metres)} m`; // 999.5 m rounds up to 1.00 km
   return `${(metres / 1000).toFixed(metres < 10000 ? 2 : 1)} km`;
 }
 
